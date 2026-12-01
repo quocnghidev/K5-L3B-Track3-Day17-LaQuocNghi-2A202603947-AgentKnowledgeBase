@@ -200,15 +200,24 @@ def _claude_cli(model: str, system: str, prompt: str, max_tokens: int) -> tuple[
 def _codex_cli(model: str, system: str, prompt: str, max_tokens: int) -> tuple[str, int, int]:
     import tempfile
 
+    # On Windows, NamedTemporaryFile stays open and blocks `codex -o` from writing (os error 32).
+    # Create a closed path, let Codex write it, then read + delete.
     full = f"Follow these instructions exactly and do not use any tools.\n<system>\n{system}\n</system>\n\n{prompt}"
-    with tempfile.NamedTemporaryFile("r", suffix=".txt") as last:
+    fd, path = tempfile.mkstemp(suffix=".txt")
+    os.close(fd)
+    try:
         out = subprocess.run(
             ["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "-m", model,
-             "-c", "model_reasoning_effort=low", "-o", last.name, "-"],
+             "-c", "model_reasoning_effort=low", "-o", path, "-"],
             input=full, capture_output=True, text=True, timeout=600, cwd=tempfile.gettempdir())
         if out.returncode != 0:
             raise RuntimeError(f"codex exec failed (exit {out.returncode}): {(out.stderr or out.stdout).strip()[-400:]}")
-        text = open(last.name).read().strip()
+        text = open(path, encoding="utf-8").read().strip()
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
     return text, approx_tokens(full), approx_tokens(text)
 
 

@@ -45,8 +45,65 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    title = page["title"]
+    lines = page["markdown"].splitlines()
+    path: list[tuple[int, str]] = []
+    body: list[str] = []
+    out: list[dict] = []
+    idx = 0
+    in_code = False
+
+    def breadcrumb() -> str:
+        return " > ".join([title] + [t for _, t in path])
+
+    def flush() -> None:
+        nonlocal idx, body
+        text = "\n".join(body).strip()
+        body = []
+        if not text:
+            return
+        crumb = breadcrumb()
+        # Split long sections on blank lines, keeping the same breadcrumb.
+        if len(text) <= max_chars:
+            out.append(_chunk(page, idx, crumb, f"{crumb}\n\n{text}"))
+            idx += 1
+            return
+        paras = re.split(r"\n\s*\n", text)
+        piece: list[str] = []
+        size = 0
+        for para in paras:
+            add = len(para) + (2 if piece else 0)
+            if piece and size + add > max_chars:
+                chunk_body = "\n\n".join(piece)
+                out.append(_chunk(page, idx, crumb, f"{crumb}\n\n{chunk_body}"))
+                idx += 1
+                piece, size = [para], len(para)
+            else:
+                piece.append(para)
+                size += add
+        if piece:
+            chunk_body = "\n\n".join(piece)
+            out.append(_chunk(page, idx, crumb, f"{crumb}\n\n{chunk_body}"))
+            idx += 1
+
+    for line in lines:
+        if _FENCE.match(line):
+            in_code = not in_code
+            body.append(line)
+            continue
+        m = None if in_code else _HEADING.match(line)
+        if m:
+            level, text = len(m.group(1)), m.group(2).strip()
+            flush()
+            if level == 1:
+                path = []
+            else:
+                path = [(lv, t) for lv, t in path if lv < level]
+                path.append((level, text))
+            continue
+        body.append(line)
+    flush()
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
